@@ -1,0 +1,568 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized system administrator marker document",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Internal staff or external client representative profile with granular module permissions",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "maxLength": 80 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "userType": { "type": "string", "enum": ["internal", "external_client"] },
+        "role": { "type": "string", "enum": ["admin", "satis", "tasarim", "uretim", "depo", "muhasebe", "ik", "personel", "musteri"] },
+        "jobTitle": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "stationCode": { "type": "string", "enum": ["all", "ahsap_cnc", "metal_cnc", "cnc_metal", "pleksi", "boyahane", "baski", "elektrik", "kalite", "sevkiyat"] },
+        "brandId": { "type": "string", "maxLength": 128 },
+        "brandName": { "type": "string", "maxLength": 120 },
+        "permissions": { "type": "object" },
+        "clientPermissions": { "type": "object" },
+        "active": { "type": "boolean" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "userType", "role", "department", "stationCode", "permissions", "active", "workspaceId", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record for user contact details",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "Brand": {
+      "title": "Brand",
+      "description": "Cosmetic or retail client brand record",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Kozmetik", "Cilt Bakım", "Parfümeri", "Mağaza Zinciri", "Diğer"] },
+        "segment": { "type": "string", "maxLength": 80 },
+        "storeCount": { "type": "number" },
+        "city": { "type": "string", "maxLength": 80 },
+        "satisfactionScore": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "clientUids": { "type": "array" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "storeCount", "satisfactionScore", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "BrandContact": {
+      "title": "BrandContact",
+      "description": "Isolated PII contact person for a cosmetic brand",
+      "type": "object",
+      "properties": {
+        "brandId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandId", "fullName", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Cosmetic display stand project, material specification, prototype approval, and BOM",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "brandId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "standType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "storeChain": { "type": "string", "maxLength": 120 },
+        "quantity": { "type": "number" },
+        "stage": { "type": "string", "enum": ["teklif", "tasarim", "numune", "planlama", "uretim", "montaj", "tamamlandi"] },
+        "priority": { "type": "string", "enum": ["normal", "yuksek", "acil"] },
+        "deadline": { "type": "string", "maxLength": 32 },
+        "estimatedCost": { "type": "number" },
+        "quoteAmount": { "type": "number" },
+        "sampleStatus": { "type": "string", "enum": ["bekliyor", "hazirlaniyor", "onay_bekliyor", "onaylandi", "revizyon"] },
+        "bodyMaterial": { "type": "string", "maxLength": 120 },
+        "acrylicSpec": { "type": "string", "maxLength": 120 },
+        "ralCode": { "type": "string", "maxLength": 60 },
+        "ledSpec": { "type": "string", "maxLength": 120 },
+        "printSpec": { "type": "string", "maxLength": 120 },
+        "designNotes": { "type": "string", "maxLength": 1000 },
+        "bomItems": { "type": "array" },
+        "lineItems": { "type": "array" },
+        "quoteVatMode": { "type": "string", "enum": ["add_vat", "vat_included", "no_vat"] },
+        "plannedStations": { "type": "array" },
+        "planningNotes": { "type": "string", "maxLength": 1000 },
+        "plannedBy": { "type": "string", "maxLength": 100 },
+        "plannedAtIso": { "type": "string", "maxLength": 40 },
+        "planApprovedBy": { "type": "string", "maxLength": 100 },
+        "planApprovedAtIso": { "type": "string", "maxLength": 40 },
+        "clientUids": { "type": "array" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "brandId", "brandName", "title", "standType", "quantity", "stage", "priority", "deadline", "estimatedCost", "quoteAmount", "sampleStatus", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "WorkOrder": {
+      "title": "WorkOrder",
+      "description": "8-station factory production work orders (including Ahşap CNC and Metal CNC)",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brandId": { "type": "string", "maxLength": 128 },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "standType": { "type": "string", "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "currentStation": { "type": "string", "enum": ["ahsap_cnc", "metal_cnc", "cnc_metal", "pleksi", "boyahane", "baski", "elektrik", "kalite", "sevkiyat", "tamamlandi"] },
+        "stationStatus": { "type": "string", "enum": ["bekliyor", "islemde", "tamamlandi", "sorun_var"] },
+        "completedStations": { "type": "array" },
+        "stationProgress": { "type": "object" },
+        "priority": { "type": "string", "enum": ["normal", "yuksek", "acil"] },
+        "deadline": { "type": "string", "maxLength": 32 },
+        "assignedTeam": { "type": "string", "maxLength": 100 },
+        "specsSummary": { "type": "string", "maxLength": 500 },
+        "wastageNotes": { "type": "string", "maxLength": 500 },
+        "packingList": { "type": "object" },
+        "shippingData": { "type": "object" },
+        "clientUids": { "type": "array" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "projectId", "projectTitle", "brandName", "quantity", "currentStation", "stationStatus", "completedStations", "priority", "deadline", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ProjectAttachment": {
+      "title": "ProjectAttachment",
+      "description": "Categorized project images, client request files, client design previews, and internal technical production drawings",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brandId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["client_requests", "client_designs", "production_files"] },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fileSize": { "type": "number" },
+        "fileUrl": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "storageKind": { "type": "string", "enum": ["inline", "firebase_storage", "firestore_chunked", "external_link"] },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "chunkCount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "uploadedByType": { "type": "string", "enum": ["internal", "external_client"] },
+        "clientUids": { "type": "array" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "brandId", "category", "fileName", "mimeType", "fileSize", "fileUrl", "storageKind", "uploadedByName", "uploadedByType", "workspaceId", "createdBy", "createdAt"]
+    },
+    "AttachmentChunk": {
+      "title": "AttachmentChunk",
+      "description": "Base64 file chunk for project attachments when stored in Firestore subcollection",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attachmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chunkIndex": { "type": "number" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "category": { "type": "string", "enum": ["client_requests", "client_designs", "production_files"] },
+        "clientUids": { "type": "array" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "attachmentId", "chunkIndex", "data", "category", "workspaceId", "createdBy", "createdAt"]
+    },
+    "Material": {
+      "title": "Material",
+      "description": "Raw material and component inventory item",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Pleksi & Akrilik", "Ahşap & MDF", "Metal & Profil", "Aydınlatma & LED", "Baskı & Folyo", "Hırdavat & Aksesuar"] },
+        "unit": { "type": "string", "enum": ["Plaka", "Metre", "Adet", "Kg", "Litre", "Rulo"] },
+        "stockQty": { "type": "number" },
+        "reservedQty": { "type": "number" },
+        "criticalLevel": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 100 },
+        "ralOrSpec": { "type": "string", "maxLength": 100 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sku", "name", "category", "unit", "stockQty", "reservedQty", "criticalLevel", "unitCost", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable inventory ledger movements",
+      "type": "object",
+      "properties": {
+        "materialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "materialName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "movementType": { "type": "string", "enum": ["giris", "cikis", "rezerve", "fire"] },
+        "quantity": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "workOrderCode": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 300 },
+        "performedByName": { "type": "string", "maxLength": 100 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["materialId", "materialName", "movementType", "quantity", "unitCost", "workspaceId", "createdBy", "createdAt"]
+    },
+    "QualityReport": {
+      "title": "QualityReport",
+      "description": "Pre-shipment and station quality control inspection record",
+      "type": "object",
+      "properties": {
+        "workOrderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workOrderCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "projectTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "inspectorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "result": { "type": "string", "enum": ["gecti", "revizyon", "red"] },
+        "ledTest": { "type": "boolean" },
+        "acrylicJoints": { "type": "boolean" },
+        "surfaceFinish": { "type": "boolean" },
+        "testerFit": { "type": "boolean" },
+        "uvPrint": { "type": "boolean" },
+        "packaging": { "type": "boolean" },
+        "defectNotes": { "type": "string", "maxLength": 600 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workOrderId", "workOrderCode", "projectTitle", "brandName", "inspectorName", "result", "ledTest", "acrylicJoints", "surfaceFinish", "testerFit", "uvPrint", "packaging", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Project billing, installment payment, and financial ledger record",
+      "type": "object",
+      "properties": {
+        "invoiceNo": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "installmentType": { "type": "string", "enum": ["pesinat", "ara_odeme", "bakiye", "ek_is"] },
+        "amount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["beklemede", "kismi", "odendi", "gecikmis"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceNo", "projectId", "projectTitle", "brandName", "installmentType", "amount", "paidAmount", "dueDate", "status", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ServiceTicket": {
+      "title": "ServiceTicket",
+      "description": "After-sales store maintenance tickets",
+      "type": "object",
+      "properties": {
+        "brandId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "storeLocation": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "issueType": { "type": "string", "enum": ["pleksi_kirik", "led_ariza", "gorsel_degisim", "mekanik_revizyon"] },
+        "description": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "priority": { "type": "string", "enum": ["normal", "acil"] },
+        "status": { "type": "string", "enum": ["acik", "ekip_atandi", "cozuldu"] },
+        "assignedTech": { "type": "string", "maxLength": 100 },
+        "clientUids": { "type": "array" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandId", "brandName", "storeLocation", "issueType", "description", "priority", "status", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Factory staff operational roster and occupational health & safety (ISG) tracking",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "roleTitle": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 60 },
+        "stationCode": { "type": "string", "enum": ["all", "ahsap_cnc", "metal_cnc", "cnc_metal", "pleksi", "boyahane", "baski", "elektrik", "kalite", "sevkiyat"] },
+        "shift": { "type": "string", "enum": ["Gündüz (08:30-18:00)", "Gece (18:00-02:30)", "Saha / Montaj"] },
+        "status": { "type": "string", "enum": ["aktif", "izinli", "pasif"] },
+        "isgCertName": { "type": "string", "maxLength": 120 },
+        "isgExpiryDate": { "type": "string", "maxLength": 32 },
+        "healthCheckDate": { "type": "string", "maxLength": 32 },
+        "isgStatus": { "type": "string", "enum": ["gecerli", "yaklasiyor", "suresi_doldu"] },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "roleTitle", "department", "stationCode", "shift", "status", "isgStatus", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PayrollRecord": {
+      "title": "PayrollRecord",
+      "description": "Restricted monthly salary and payroll calculation record",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 60 },
+        "periodMonth": { "type": "string", "minLength": 7, "maxLength": 10 },
+        "baseSalary": { "type": "number" },
+        "overtimeHours": { "type": "number" },
+        "overtimePay": { "type": "number" },
+        "bonus": { "type": "number" },
+        "deductions": { "type": "number" },
+        "netPay": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["hesaplandi", "odendi"] },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "employeeName", "periodMonth", "baseSalary", "overtimeHours", "overtimePay", "bonus", "deductions", "netPay", "paymentStatus", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CompanySettings": {
+      "title": "CompanySettings",
+      "description": "Corporate profile and integration settings",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 250 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "website": { "type": "string", "maxLength": 120 },
+        "taxOffice": { "type": "string", "maxLength": 100 },
+        "standTypes": { "type": "array" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyName", "workspaceId", "updatedBy", "updatedAt"]
+    },
+    "ShipmentRoute": {
+      "title": "ShipmentRoute",
+      "description": "Domestic delivery route optimization plan, vehicle fuel & AVM arrival window telemetry, and live GPS tracking",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "originAddress": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "originLat": { "type": "number" },
+        "originLng": { "type": "number" },
+        "loadingMode": { "type": "string", "enum": ["rotaya_gore", "urune_gore"] },
+        "dispatchLotIds": { "type": "array" },
+        "vehicleType": { "type": "string", "enum": ["binek", "panelvan", "kamyonet_3_5t", "kamyon_10_teker", "tir_13_60"] },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "vehiclePlate": { "type": "string", "maxLength": 40 },
+        "driverName": { "type": "string", "maxLength": 100 },
+        "driverPhone": { "type": "string", "maxLength": 40 },
+        "optimizationGoal": { "type": "string", "enum": ["fuel_eco", "avm_time_window", "fastest"] },
+        "departureTimeIso": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "fuelPricePerLiter": { "type": "number" },
+        "avoidTolls": { "type": "boolean" },
+        "avoidHighways": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["planlandi", "yolda", "tamamlandi"] },
+        "stops": { "type": "array" },
+        "totalDistanceKm": { "type": "number" },
+        "totalDriveMinutes": { "type": "number" },
+        "estimatedFuelLiters": { "type": "number" },
+        "estimatedFuelCostTry": { "type": "number" },
+        "estimatedCo2Kg": { "type": "number" },
+        "estimatedTollsTry": { "type": "number" },
+        "totalLoadVolumeM3": { "type": "number" },
+        "totalLoadWeightKg": { "type": "number" },
+        "workOrderIds": { "type": "array" },
+        "clientUids": { "type": "array" },
+        "liveGps": { "type": "object" },
+        "lastGpsAtIso": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "title", "originAddress", "vehicleType", "optimizationGoal", "departureTimeIso", "avoidTolls", "avoidHighways", "status", "stops", "totalDistanceKm", "totalDriveMinutes", "estimatedFuelLiters", "estimatedFuelCostTry", "estimatedCo2Kg", "totalLoadVolumeM3", "totalLoadWeightKg", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Fleet vehicle card with plate, periodic maintenance, inspection dates, and fault tracking",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "vehicleType": { "type": "string", "enum": ["binek", "panelvan", "kamyonet_3_5t", "kamyon_10_teker", "tir_13_60"] },
+        "plate": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "brandModel": { "type": "string", "maxLength": 100 },
+        "modelYear": { "type": "number" },
+        "assignedDriverName": { "type": "string", "maxLength": 100 },
+        "assignedDriverPhone": { "type": "string", "maxLength": 40 },
+        "currentKm": { "type": "number" },
+        "lastMaintenanceDate": { "type": "string", "maxLength": 32 },
+        "nextMaintenanceDate": { "type": "string", "maxLength": 32 },
+        "nextMaintenanceKm": { "type": "number" },
+        "inspectionDate": { "type": "string", "maxLength": 32 },
+        "insuranceExpiryDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["musait", "seferde", "bakimda", "arizali"] },
+        "faultNotes": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "vehicleType", "plate", "currentKm", "status", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DispatchLot": {
+      "title": "DispatchLot",
+      "description": "Split shipment planning lot allocating partial work-order stand quantities to route zones and consolidated vehicles",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "workOrderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workOrderCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "brandId": { "type": "string", "maxLength": 128 },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "standType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "packageCount": { "type": "number" },
+        "estimatedVolumeM3": { "type": "number" },
+        "estimatedWeightKg": { "type": "number" },
+        "routeZone": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "destinationLabel": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "destinationAddress": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "avmWindowStart": { "type": "string", "maxLength": 16 },
+        "avmWindowEnd": { "type": "string", "maxLength": 16 },
+        "requiresNightDelivery": { "type": "boolean" },
+        "installMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["planlandi", "araca_yuklendi", "yolda", "teslim_edildi"] },
+        "routeId": { "type": "string", "maxLength": 128 },
+        "routeCode": { "type": "string", "maxLength": 40 },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "vehiclePlate": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "clientUids": { "type": "array" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "workOrderId", "workOrderCode", "projectId", "projectTitle", "brandName", "standType", "quantity", "packageCount", "estimatedVolumeM3", "estimatedWeightKg", "routeZone", "destinationLabel", "destinationAddress", "avmWindowStart", "avmWindowEnd", "requiresNightDelivery", "installMinutes", "status", "workspaceId", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Explicitly authorized admin accounts"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Internal staff and external client representative profiles with granular permissions"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated user PII (email, phone)"
+    },
+    "/brands/{brandId}": {
+      "schema": { "$ref": "#/entities/Brand" },
+      "description": "Cosmetic and retail brand profiles"
+    },
+    "/brands/{brandId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/BrandContact" },
+      "description": "Brand contact persons isolated from public brand cards"
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Stand design, material selection, prototype approval, and BOM projects"
+    },
+    "/projects/{projectId}/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/ProjectAttachment" },
+      "description": "Categorized images and technical files for projects (client requests, client designs, production technical files)"
+    },
+    "/projects/{projectId}/attachments/{attachmentId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/AttachmentChunk" },
+      "description": "Ordered file chunks for larger attachments stored directly in Firestore"
+    },
+    "/workOrders/{workOrderId}": {
+      "schema": { "$ref": "#/entities/WorkOrder" },
+      "description": "8-station factory production work orders"
+    },
+    "/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/Material" },
+      "description": "Raw material and component stock catalog"
+    },
+    "/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable inventory ledger movements"
+    },
+    "/qcReports/{qcId}": {
+      "schema": { "$ref": "#/entities/QualityReport" },
+      "description": "Quality control inspection checklists"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Project billing and installment payment records"
+    },
+    "/serviceTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/ServiceTicket" },
+      "description": "After-sales store maintenance tickets"
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Factory employees and ISG safety certifications"
+    },
+    "/payrollRecords/{payrollId}": {
+      "schema": { "$ref": "#/entities/PayrollRecord" },
+      "description": "Restricted monthly payroll records"
+    },
+    "/companySettings/{docId}": {
+      "schema": { "$ref": "#/entities/CompanySettings" },
+      "description": "Corporate profile and integration settings"
+    },
+    "/shipmentRoutes/{routeId}": {
+      "schema": { "$ref": "#/entities/ShipmentRoute" },
+      "description": "Domestic shipping routes with AVM arrival windows, fuel economics, and live GPS tracking"
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Fleet vehicle cards including passenger cars, panelvans, trucks, maintenance, inspection, and fault records"
+    },
+    "/dispatchLots/{lotId}": {
+      "schema": { "$ref": "#/entities/DispatchLot" },
+      "description": "Split shipment lots linking partial work-order stand quantities to target route zones and delivery vehicles"
+    }
+  }
+}

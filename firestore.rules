@@ -1,0 +1,1266 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedGoogleUser() {
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAuthenticatedAccount() {
+      return isSignedIn() && (
+        ('email_verified' in request.auth.token && request.auth.token.email_verified == true) ||
+        ('firebase' in request.auth.token &&
+         request.auth.token.firebase is map &&
+         'sign_in_provider' in request.auth.token.firebase &&
+         request.auth.token.firebase.sign_in_provider == 'password')
+      );
+    }
+
+    function isExternalPortalEmail() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower().matches('.*@musteri\\.crossyapi\\.local$');
+    }
+
+    function isOwner(userId) {
+      return isAuthenticatedAccount() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedGoogleUser() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'ozkanakyol.1@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isAuthenticatedAccount() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasUserDoc() {
+      return isAuthenticatedAccount() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveInternalStaff() {
+      return isAuthenticatedAccount() && !isExternalPortalEmail() && (
+        isAdmin() || (
+          hasUserDoc() &&
+          'active' in userDoc() &&
+          userDoc().active == true &&
+          (!('userType' in userDoc()) || userDoc().userType == 'internal')
+        )
+      );
+    }
+
+    function isExternalClient() {
+      return isAuthenticatedAccount() &&
+        hasUserDoc() &&
+        'active' in userDoc() &&
+        userDoc().active == true &&
+        'userType' in userDoc() &&
+        userDoc().userType == 'external_client' &&
+        'brandId' in userDoc() &&
+        isValidId(userDoc().brandId);
+    }
+
+    function clientHasPerm(key, allowed) {
+      return isExternalClient() && (
+        !('clientPermissions' in userDoc()) ||
+        (userDoc().clientPermissions is map && key in userDoc().clientPermissions && userDoc().clientPermissions[key] in allowed)
+      );
+    }
+
+    function canViewModule(mod) {
+      return isAdmin() || (
+        isActiveInternalStaff() &&
+        (!('permissions' in userDoc()) || (userDoc().permissions is map && mod in userDoc().permissions && userDoc().permissions[mod] in ['view', 'edit']))
+      );
+    }
+
+    function canEditModule(mod) {
+      return isAdmin() || (
+        isActiveInternalStaff() &&
+        (!('permissions' in userDoc()) || (userDoc().permissions is map && mod in userDoc().permissions && userDoc().permissions[mod] == 'edit'))
+      );
+    }
+
+    function canOperateStation(station) {
+      return isAdmin() || (
+        canEditModule('stations') && (
+          !('stationCode' in userDoc()) ||
+          !(userDoc().stationCode is string) ||
+          userDoc().stationCode == '' ||
+          userDoc().stationCode == 'all' ||
+          userDoc().stationCode == station ||
+          (userDoc().stationCode == 'ahsap_cnc' && station == 'cnc_metal')
+        )
+      );
+    }
+
+    function isStationActiveInProgress(orderData, station) {
+      return 'stationProgress' in orderData &&
+        orderData.stationProgress is map &&
+        station in orderData.stationProgress &&
+        orderData.stationProgress[station] in ['bekliyor', 'islemde', 'sorun_var'];
+    }
+
+    function canOperateOrder(orderData) {
+      return isAdmin() || (
+        canEditModule('stations') && (
+          !('stationCode' in userDoc()) ||
+          !(userDoc().stationCode is string) ||
+          userDoc().stationCode == '' ||
+          userDoc().stationCode == 'all' ||
+          ('currentStation' in orderData && orderData.currentStation is string && canOperateStation(orderData.currentStation)) ||
+          ('stationCode' in userDoc() && userDoc().stationCode is string && isStationActiveInProgress(orderData, userDoc().stationCode)) ||
+          ('stationCode' in userDoc() && userDoc().stationCode == 'ahsap_cnc' && isStationActiveInProgress(orderData, 'cnc_metal'))
+        )
+      );
+    }
+
+    function isHrOrFinance() {
+      return isAdmin() || (
+        isActiveInternalStaff() && (
+          ('role' in userDoc() && userDoc().role in ['admin', 'muhasebe', 'ik']) ||
+          ('permissions' in userDoc() && userDoc().permissions is map && (
+            ('finance' in userDoc().permissions && userDoc().permissions.finance == 'edit') ||
+            ('hr' in userDoc().permissions && userDoc().permissions.hr == 'edit')
+          ))
+        )
+      );
+    }
+
+    function isValidWorkspace(ws) {
+      return ws is string && ws == 'cross-yapi-main';
+    }
+
+    function isValidPermLevel(val) {
+      return val in ['none', 'view', 'edit'];
+    }
+
+    function isValidPermissionsMap(p) {
+      return p is map &&
+        p.keys().hasAll(['dashboard', 'crm', 'production', 'stations', 'tv', 'inventory', 'quality', 'finance', 'hr', 'settings']) &&
+        p.keys().hasOnly(['dashboard', 'crm', 'production', 'stations', 'tv', 'inventory', 'quality', 'finance', 'hr', 'settings']) &&
+        isValidPermLevel(p.dashboard) &&
+        isValidPermLevel(p.crm) &&
+        isValidPermLevel(p.production) &&
+        isValidPermLevel(p.stations) &&
+        isValidPermLevel(p.tv) &&
+        isValidPermLevel(p.inventory) &&
+        isValidPermLevel(p.quality) &&
+        isValidPermLevel(p.finance) &&
+        isValidPermLevel(p.hr) &&
+        isValidPermLevel(p.settings);
+    }
+
+    function isValidClientPermissionsMap(c) {
+      return c is map &&
+        c.keys().hasAll(['orders', 'liveProduction', 'sampleApproval', 'supportTickets', 'quoteView']) &&
+        c.keys().hasOnly(['orders', 'liveProduction', 'sampleApproval', 'supportTickets', 'quoteView']) &&
+        isValidPermLevel(c.orders) &&
+        c.liveProduction in ['none', 'view'] &&
+        isValidPermLevel(c.sampleApproval) &&
+        isValidPermLevel(c.supportTickets) &&
+        c.quoteView in ['none', 'view'];
+    }
+
+    // --- Validation Blueprints (Pillar 2) ---
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'userType', 'role', 'department', 'stationCode', 'permissions', 'active', 'workspaceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'displayName', 'userType', 'role', 'jobTitle', 'department', 'stationCode', 'brandId', 'brandName', 'permissions', 'clientPermissions', 'active', 'workspaceId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        (!('username' in data) || (data.username is string && data.username.size() <= 80)) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.userType in ['internal', 'external_client'] &&
+        data.role in ['admin', 'satis', 'tasarim', 'uretim', 'depo', 'muhasebe', 'ik', 'personel', 'musteri'] &&
+        (!('jobTitle' in data) || (data.jobTitle is string && data.jobTitle.size() <= 80)) &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 60 &&
+        data.stationCode in ['all', 'ahsap_cnc', 'metal_cnc', 'cnc_metal', 'pleksi', 'boyahane', 'baski', 'elektrik', 'kalite', 'sevkiyat'] &&
+        (!('brandId' in data) || (data.brandId is string && data.brandId.size() <= 128)) &&
+        (!('brandName' in data) || (data.brandName is string && data.brandName.size() <= 120)) &&
+        isValidPermissionsMap(data.permissions) &&
+        (!('clientPermissions' in data) || isValidClientPermissionsMap(data.clientPermissions)) &&
+        data.active is bool &&
+        isValidWorkspace(data.workspaceId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBrand(data) {
+      return data.keys().hasAll(['name', 'category', 'storeCount', 'satisfactionScore', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'category', 'segment', 'storeCount', 'city', 'satisfactionScore', 'notes', 'clientUids', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category in ['Kozmetik', 'Cilt Bakım', 'Parfümeri', 'Mağaza Zinciri', 'Diğer'] &&
+        (!('segment' in data) || (data.segment is string && data.segment.size() <= 80)) &&
+        data.storeCount is number && data.storeCount >= 0 && data.storeCount <= 50000 &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        data.satisfactionScore is number && data.satisfactionScore >= 0 && data.satisfactionScore <= 5 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('clientUids' in data) || (data.clientUids is list && data.clientUids.size() <= 20 && (data.clientUids.size() == 0 || data.clientUids[0] is string))) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBrandContact(data) {
+      return data.keys().hasAll(['brandId', 'fullName', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['brandId', 'fullName', 'title', 'email', 'phone', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.brandId) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 80)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['code', 'brandId', 'brandName', 'title', 'standType', 'quantity', 'stage', 'priority', 'deadline', 'estimatedCost', 'quoteAmount', 'sampleStatus', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'brandId', 'brandName', 'title', 'standType', 'storeChain', 'quantity', 'stage', 'priority', 'deadline', 'estimatedCost', 'quoteAmount', 'sampleStatus', 'bodyMaterial', 'acrylicSpec', 'ralCode', 'ledSpec', 'printSpec', 'designNotes', 'bomItems', 'lineItems', 'quoteVatMode', 'plannedStations', 'planningNotes', 'plannedBy', 'plannedAtIso', 'planApprovedBy', 'planApprovedAtIso', 'clientUids', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 40 &&
+        isValidId(data.brandId) &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        data.standType is string && data.standType.size() >= 1 && data.standType.size() <= 80 &&
+        (!('storeChain' in data) || (data.storeChain is string && data.storeChain.size() <= 120)) &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 100000 &&
+        data.stage in ['teklif', 'tasarim', 'numune', 'planlama', 'uretim', 'montaj', 'tamamlandi'] &&
+        data.priority in ['normal', 'yuksek', 'acil'] &&
+        data.deadline is string && data.deadline.size() >= 4 && data.deadline.size() <= 32 &&
+        data.estimatedCost is number && data.estimatedCost >= 0 &&
+        data.quoteAmount is number && data.quoteAmount >= 0 &&
+        data.sampleStatus in ['bekliyor', 'hazirlaniyor', 'onay_bekliyor', 'onaylandi', 'revizyon'] &&
+        (!('bodyMaterial' in data) || (data.bodyMaterial is string && data.bodyMaterial.size() <= 120)) &&
+        (!('acrylicSpec' in data) || (data.acrylicSpec is string && data.acrylicSpec.size() <= 120)) &&
+        (!('ralCode' in data) || (data.ralCode is string && data.ralCode.size() <= 60)) &&
+        (!('ledSpec' in data) || (data.ledSpec is string && data.ledSpec.size() <= 120)) &&
+        (!('printSpec' in data) || (data.printSpec is string && data.printSpec.size() <= 120)) &&
+        (!('designNotes' in data) || (data.designNotes is string && data.designNotes.size() <= 1000)) &&
+        (!('bomItems' in data) || (data.bomItems is list && data.bomItems.size() <= 30 && (data.bomItems.size() == 0 || data.bomItems[0] is map))) &&
+        (!('lineItems' in data) || (data.lineItems is list && data.lineItems.size() <= 50 && (data.lineItems.size() == 0 || data.lineItems[0] is map))) &&
+        (!('quoteVatMode' in data) || data.quoteVatMode in ['add_vat', 'vat_included', 'no_vat']) &&
+        (!('plannedStations' in data) || (data.plannedStations is list && data.plannedStations.size() <= 8 && (data.plannedStations.size() == 0 || (data.plannedStations[0] is string && data.plannedStations[0].size() <= 30)))) &&
+        (!('planningNotes' in data) || (data.planningNotes is string && data.planningNotes.size() <= 1000)) &&
+        (!('plannedBy' in data) || (data.plannedBy is string && data.plannedBy.size() <= 100)) &&
+        (!('plannedAtIso' in data) || (data.plannedAtIso is string && data.plannedAtIso.size() <= 40)) &&
+        (!('planApprovedBy' in data) || (data.planApprovedBy is string && data.planApprovedBy.size() <= 100)) &&
+        (!('planApprovedAtIso' in data) || (data.planApprovedAtIso is string && data.planApprovedAtIso.size() <= 40)) &&
+        (!('clientUids' in data) || (data.clientUids is list && data.clientUids.size() <= 20 && (data.clientUids.size() == 0 || data.clientUids[0] is string))) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStationProgressStatus(val) {
+      return val in ['pasif', 'bekliyor', 'islemde', 'tamamlandi', 'sorun_var'];
+    }
+
+    function isValidStationProgressMap(sp) {
+      return sp is map &&
+        sp.keys().hasOnly(['ahsap_cnc', 'metal_cnc', 'cnc_metal', 'pleksi', 'baski', 'elektrik', 'boyahane', 'kalite', 'sevkiyat']) &&
+        (!('ahsap_cnc' in sp) || isValidStationProgressStatus(sp.ahsap_cnc)) &&
+        (!('metal_cnc' in sp) || isValidStationProgressStatus(sp.metal_cnc)) &&
+        (!('cnc_metal' in sp) || isValidStationProgressStatus(sp.cnc_metal)) &&
+        (!('pleksi' in sp) || isValidStationProgressStatus(sp.pleksi)) &&
+        (!('baski' in sp) || isValidStationProgressStatus(sp.baski)) &&
+        (!('elektrik' in sp) || isValidStationProgressStatus(sp.elektrik)) &&
+        (!('boyahane' in sp) || isValidStationProgressStatus(sp.boyahane)) &&
+        (!('kalite' in sp) || isValidStationProgressStatus(sp.kalite)) &&
+        (!('sevkiyat' in sp) || isValidStationProgressStatus(sp.sevkiyat));
+    }
+
+    function isValidPackingList(pl) {
+      return pl is map &&
+        pl.keys().size() <= 16 &&
+        'items' in pl &&
+        pl.items is list &&
+        pl.items.size() >= 1 &&
+        pl.items.size() <= 50 &&
+        pl.items[0] is map;
+    }
+
+    function isValidShippingData(sd) {
+      return sd is map &&
+        sd.keys().hasAll(['checklist', 'carrier', 'storeAllocations', 'photos']) &&
+        sd.keys().hasOnly(['checklist', 'carrier', 'storeAllocations', 'photos', 'epod', 'commercialInvoice', 'updatedByName', 'updatedAtIso']) &&
+        sd.checklist is map &&
+        sd.carrier is map &&
+        sd.storeAllocations is list && sd.storeAllocations.size() <= 30 &&
+        sd.photos is list && sd.photos.size() <= 10 &&
+        (!('epod' in sd) || (sd.epod is map && sd.epod.keys().hasOnly(['receiverName', 'receiverTitle', 'receiverPhone', 'signatureDataUrl', 'signedAtIso', 'gpsSummary', 'deliveryNotes', 'recordedByName']))) &&
+        (!('commercialInvoice' in sd) || (sd.commercialInvoice is map)) &&
+        (!('updatedByName' in sd) || (sd.updatedByName is string && sd.updatedByName.size() <= 100)) &&
+        (!('updatedAtIso' in sd) || (sd.updatedAtIso is string && sd.updatedAtIso.size() <= 40));
+    }
+
+    function isValidWorkOrder(data) {
+      return data.keys().hasAll(['code', 'projectId', 'projectTitle', 'brandName', 'quantity', 'currentStation', 'stationStatus', 'completedStations', 'priority', 'deadline', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'projectId', 'projectTitle', 'brandId', 'brandName', 'standType', 'quantity', 'currentStation', 'stationStatus', 'completedStations', 'stationProgress', 'priority', 'deadline', 'assignedTeam', 'specsSummary', 'wastageNotes', 'packingList', 'shippingData', 'clientUids', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 40 &&
+        isValidId(data.projectId) &&
+        data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 160 &&
+        (!('brandId' in data) || (data.brandId is string && data.brandId.size() <= 128)) &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
+        (!('standType' in data) || (data.standType is string && data.standType.size() <= 80)) &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 100000 &&
+        data.currentStation in ['ahsap_cnc', 'metal_cnc', 'cnc_metal', 'pleksi', 'boyahane', 'baski', 'elektrik', 'kalite', 'sevkiyat', 'tamamlandi'] &&
+        data.stationStatus in ['bekliyor', 'islemde', 'tamamlandi', 'sorun_var'] &&
+        data.completedStations is list && data.completedStations.size() <= 10 &&
+        (data.completedStations.size() == 0 || data.completedStations[0] is string) &&
+        (!('stationProgress' in data) || isValidStationProgressMap(data.stationProgress)) &&
+        data.priority in ['normal', 'yuksek', 'acil'] &&
+        data.deadline is string && data.deadline.size() >= 4 && data.deadline.size() <= 32 &&
+        (!('assignedTeam' in data) || (data.assignedTeam is string && data.assignedTeam.size() <= 100)) &&
+        (!('specsSummary' in data) || (data.specsSummary is string && data.specsSummary.size() <= 500)) &&
+        (!('wastageNotes' in data) || (data.wastageNotes is string && data.wastageNotes.size() <= 500)) &&
+        (!('packingList' in data) || isValidPackingList(data.packingList)) &&
+        (!('shippingData' in data) || isValidShippingData(data.shippingData)) &&
+        (!('clientUids' in data) || (data.clientUids is list && data.clientUids.size() <= 20 && (data.clientUids.size() == 0 || data.clientUids[0] is string))) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectAttachment(data) {
+      return data.keys().hasAll(['projectId', 'brandId', 'category', 'fileName', 'mimeType', 'fileSize', 'fileUrl', 'storageKind', 'uploadedByName', 'uploadedByType', 'workspaceId', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['projectId', 'brandId', 'category', 'fileName', 'mimeType', 'fileSize', 'fileUrl', 'storageKind', 'storagePath', 'chunkCount', 'note', 'uploadedByName', 'uploadedByType', 'clientUids', 'workspaceId', 'createdBy', 'createdAt']) &&
+        isValidId(data.projectId) &&
+        isValidId(data.brandId) &&
+        data.category in ['client_requests', 'client_designs', 'production_files'] &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+        data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 104857600 &&
+        data.fileUrl is string && data.fileUrl.size() >= 1 && data.fileUrl.size() <= 750000 &&
+        data.storageKind in ['inline', 'firebase_storage', 'firestore_chunked', 'external_link'] &&
+        (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 400)) &&
+        (!('chunkCount' in data) || (data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 100)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 100 &&
+        data.uploadedByType in ['internal', 'external_client'] &&
+        (!('clientUids' in data) || (data.clientUids is list && data.clientUids.size() <= 20 && (data.clientUids.size() == 0 || data.clientUids[0] is string))) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAttachmentChunk(data) {
+      return data.keys().hasAll(['projectId', 'attachmentId', 'chunkIndex', 'data', 'category', 'workspaceId', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['projectId', 'attachmentId', 'chunkIndex', 'data', 'category', 'clientUids', 'workspaceId', 'createdBy', 'createdAt']) &&
+        isValidId(data.projectId) &&
+        isValidId(data.attachmentId) &&
+        data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 100 &&
+        data.data is string && data.data.size() >= 1 && data.data.size() <= 750000 &&
+        data.category in ['client_requests', 'client_designs', 'production_files'] &&
+        (!('clientUids' in data) || (data.clientUids is list && data.clientUids.size() <= 20 && (data.clientUids.size() == 0 || data.clientUids[0] is string))) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMaterial(data) {
+      return data.keys().hasAll(['sku', 'name', 'category', 'unit', 'stockQty', 'reservedQty', 'criticalLevel', 'unitCost', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['sku', 'name', 'category', 'unit', 'stockQty', 'reservedQty', 'criticalLevel', 'unitCost', 'supplier', 'ralOrSpec', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+        data.category in ['Pleksi & Akrilik', 'Ahşap & MDF', 'Metal & Profil', 'Aydınlatma & LED', 'Baskı & Folyo', 'Hırdavat & Aksesuar'] &&
+        data.unit in ['Plaka', 'Metre', 'Adet', 'Kg', 'Litre', 'Rulo'] &&
+        data.stockQty is number && data.stockQty >= 0 &&
+        data.reservedQty is number && data.reservedQty >= 0 &&
+        data.criticalLevel is number && data.criticalLevel >= 0 &&
+        data.unitCost is number && data.unitCost >= 0 &&
+        (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 100)) &&
+        (!('ralOrSpec' in data) || (data.ralOrSpec is string && data.ralOrSpec.size() <= 100)) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll(['materialId', 'materialName', 'movementType', 'quantity', 'unitCost', 'workspaceId', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['materialId', 'materialName', 'movementType', 'quantity', 'unitCost', 'workOrderCode', 'note', 'performedByName', 'workspaceId', 'createdBy', 'createdAt']) &&
+        isValidId(data.materialId) &&
+        data.materialName is string && data.materialName.size() >= 1 && data.materialName.size() <= 140 &&
+        data.movementType in ['giris', 'cikis', 'rezerve', 'fire'] &&
+        data.quantity is number && data.quantity > 0 &&
+        data.unitCost is number && data.unitCost >= 0 &&
+        (!('workOrderCode' in data) || (data.workOrderCode is string && data.workOrderCode.size() <= 40)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        (!('performedByName' in data) || (data.performedByName is string && data.performedByName.size() <= 100)) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidQualityReport(data) {
+      return data.keys().hasAll(['workOrderId', 'workOrderCode', 'projectTitle', 'brandName', 'inspectorName', 'result', 'ledTest', 'acrylicJoints', 'surfaceFinish', 'testerFit', 'uvPrint', 'packaging', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workOrderId', 'workOrderCode', 'projectTitle', 'brandName', 'inspectorName', 'result', 'ledTest', 'acrylicJoints', 'surfaceFinish', 'testerFit', 'uvPrint', 'packaging', 'defectNotes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.workOrderId) &&
+        data.workOrderCode is string && data.workOrderCode.size() >= 1 && data.workOrderCode.size() <= 40 &&
+        data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 160 &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
+        data.inspectorName is string && data.inspectorName.size() >= 1 && data.inspectorName.size() <= 100 &&
+        data.result in ['gecti', 'revizyon', 'red'] &&
+        data.ledTest is bool &&
+        data.acrylicJoints is bool &&
+        data.surfaceFinish is bool &&
+        data.testerFit is bool &&
+        data.uvPrint is bool &&
+        data.packaging is bool &&
+        (!('defectNotes' in data) || (data.defectNotes is string && data.defectNotes.size() <= 600)) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['invoiceNo', 'projectId', 'projectTitle', 'brandName', 'installmentType', 'amount', 'paidAmount', 'dueDate', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['invoiceNo', 'projectId', 'projectTitle', 'brandName', 'installmentType', 'amount', 'paidAmount', 'dueDate', 'status', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.invoiceNo is string && data.invoiceNo.size() >= 2 && data.invoiceNo.size() <= 40 &&
+        isValidId(data.projectId) &&
+        data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 160 &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
+        data.installmentType in ['pesinat', 'ara_odeme', 'bakiye', 'ek_is'] &&
+        data.amount is number && data.amount >= 0 &&
+        data.paidAmount is number && data.paidAmount >= 0 &&
+        data.dueDate is string && data.dueDate.size() >= 4 && data.dueDate.size() <= 32 &&
+        data.status in ['beklemede', 'kismi', 'odendi', 'gecikmis'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidServiceTicket(data) {
+      return data.keys().hasAll(['brandId', 'brandName', 'storeLocation', 'issueType', 'description', 'priority', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['brandId', 'brandName', 'storeLocation', 'issueType', 'description', 'priority', 'status', 'assignedTech', 'clientUids', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.brandId) &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
+        data.storeLocation is string && data.storeLocation.size() >= 2 && data.storeLocation.size() <= 140 &&
+        data.issueType in ['pleksi_kirik', 'led_ariza', 'gorsel_degisim', 'mekanik_revizyon'] &&
+        data.description is string && data.description.size() >= 2 && data.description.size() <= 600 &&
+        data.priority in ['normal', 'acil'] &&
+        data.status in ['acik', 'ekip_atandi', 'cozuldu'] &&
+        (!('assignedTech' in data) || (data.assignedTech is string && data.assignedTech.size() <= 100)) &&
+        (!('clientUids' in data) || (data.clientUids is list && data.clientUids.size() <= 20 && (data.clientUids.size() == 0 || data.clientUids[0] is string))) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['fullName', 'roleTitle', 'department', 'stationCode', 'shift', 'status', 'isgStatus', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['fullName', 'roleTitle', 'department', 'stationCode', 'shift', 'status', 'isgCertName', 'isgExpiryDate', 'healthCheckDate', 'isgStatus', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.roleTitle is string && data.roleTitle.size() >= 2 && data.roleTitle.size() <= 80 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 60 &&
+        data.stationCode in ['all', 'ahsap_cnc', 'metal_cnc', 'cnc_metal', 'pleksi', 'boyahane', 'baski', 'elektrik', 'kalite', 'sevkiyat'] &&
+        data.shift in ['Gündüz (08:30-18:00)', 'Gece (18:00-02:30)', 'Saha / Montaj'] &&
+        data.status in ['aktif', 'izinli', 'pasif'] &&
+        (!('isgCertName' in data) || (data.isgCertName is string && data.isgCertName.size() <= 120)) &&
+        (!('isgExpiryDate' in data) || (data.isgExpiryDate is string && data.isgExpiryDate.size() <= 32)) &&
+        (!('healthCheckDate' in data) || (data.healthCheckDate is string && data.healthCheckDate.size() <= 32)) &&
+        data.isgStatus in ['gecerli', 'yaklasiyor', 'suresi_doldu'] &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayrollRecord(data) {
+      return data.keys().hasAll(['employeeId', 'employeeName', 'periodMonth', 'baseSalary', 'overtimeHours', 'overtimePay', 'bonus', 'deductions', 'netPay', 'paymentStatus', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['employeeId', 'employeeName', 'department', 'periodMonth', 'baseSalary', 'overtimeHours', 'overtimePay', 'bonus', 'deductions', 'netPay', 'paymentStatus', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.employeeId) &&
+        data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 100 &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 60)) &&
+        data.periodMonth is string && data.periodMonth.size() >= 7 && data.periodMonth.size() <= 10 &&
+        data.baseSalary is number && data.baseSalary >= 0 &&
+        data.overtimeHours is number && data.overtimeHours >= 0 &&
+        data.overtimePay is number && data.overtimePay >= 0 &&
+        data.bonus is number && data.bonus >= 0 &&
+        data.deductions is number && data.deductions >= 0 &&
+        data.netPay is number && data.netPay >= 0 &&
+        data.paymentStatus in ['hesaplandi', 'odendi'] &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompanySettings(data) {
+      return data.keys().hasAll(['companyName', 'workspaceId', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['companyName', 'address', 'phone', 'email', 'website', 'taxOffice', 'standTypes', 'workspaceId', 'updatedBy', 'updatedAt']) &&
+        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('website' in data) || (data.website is string && data.website.size() <= 120)) &&
+        (!('taxOffice' in data) || (data.taxOffice is string && data.taxOffice.size() <= 100)) &&
+        (!('standTypes' in data) || (data.standTypes is list && data.standTypes.size() <= 50 && (data.standTypes.size() == 0 || (data.standTypes[0] is string && data.standTypes[0].size() >= 1 && data.standTypes[0].size() <= 80)))) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShipmentRoute(data) {
+      return data.keys().hasAll(['code', 'title', 'originAddress', 'vehicleType', 'optimizationGoal', 'departureTimeIso', 'avoidTolls', 'avoidHighways', 'status', 'stops', 'totalDistanceKm', 'totalDriveMinutes', 'estimatedFuelLiters', 'estimatedFuelCostTry', 'estimatedCo2Kg', 'totalLoadVolumeM3', 'totalLoadWeightKg', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'title', 'originAddress', 'originLat', 'originLng', 'loadingMode', 'dispatchLotIds', 'vehicleType', 'vehicleId', 'vehiclePlate', 'driverName', 'driverPhone', 'optimizationGoal', 'departureTimeIso', 'fuelPricePerLiter', 'avoidTolls', 'avoidHighways', 'status', 'stops', 'totalDistanceKm', 'totalDriveMinutes', 'estimatedFuelLiters', 'estimatedFuelCostTry', 'estimatedCo2Kg', 'estimatedTollsTry', 'totalLoadVolumeM3', 'totalLoadWeightKg', 'workOrderIds', 'clientUids', 'liveGps', 'lastGpsAtIso', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 40 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        data.originAddress is string && data.originAddress.size() >= 2 && data.originAddress.size() <= 240 &&
+        (!('originLat' in data) || data.originLat is number) &&
+        (!('originLng' in data) || data.originLng is number) &&
+        (!('loadingMode' in data) || data.loadingMode in ['rotaya_gore', 'urune_gore']) &&
+        (!('dispatchLotIds' in data) || (data.dispatchLotIds is list && data.dispatchLotIds.size() <= 50 && (data.dispatchLotIds.size() == 0 || data.dispatchLotIds[0] is string))) &&
+        data.vehicleType in ['binek', 'panelvan', 'kamyonet_3_5t', 'kamyon_10_teker', 'tir_13_60'] &&
+        (!('vehicleId' in data) || (data.vehicleId is string && data.vehicleId.size() <= 128)) &&
+        (!('vehiclePlate' in data) || (data.vehiclePlate is string && data.vehiclePlate.size() <= 40)) &&
+        (!('driverName' in data) || (data.driverName is string && data.driverName.size() <= 100)) &&
+        (!('driverPhone' in data) || (data.driverPhone is string && data.driverPhone.size() <= 40)) &&
+        data.optimizationGoal in ['fuel_eco', 'avm_time_window', 'fastest'] &&
+        data.departureTimeIso is string && data.departureTimeIso.size() >= 4 && data.departureTimeIso.size() <= 40 &&
+        (!('fuelPricePerLiter' in data) || (data.fuelPricePerLiter is number && data.fuelPricePerLiter >= 0)) &&
+        data.avoidTolls is bool &&
+        data.avoidHighways is bool &&
+        data.status in ['planlandi', 'yolda', 'tamamlandi'] &&
+        data.stops is list && data.stops.size() >= 1 && data.stops.size() <= 30 && data.stops[0] is map &&
+        data.totalDistanceKm is number && data.totalDistanceKm >= 0 &&
+        data.totalDriveMinutes is number && data.totalDriveMinutes >= 0 &&
+        data.estimatedFuelLiters is number && data.estimatedFuelLiters >= 0 &&
+        data.estimatedFuelCostTry is number && data.estimatedFuelCostTry >= 0 &&
+        data.estimatedCo2Kg is number && data.estimatedCo2Kg >= 0 &&
+        (!('estimatedTollsTry' in data) || (data.estimatedTollsTry is number && data.estimatedTollsTry >= 0)) &&
+        data.totalLoadVolumeM3 is number && data.totalLoadVolumeM3 >= 0 &&
+        data.totalLoadWeightKg is number && data.totalLoadWeightKg >= 0 &&
+        (!('workOrderIds' in data) || (data.workOrderIds is list && data.workOrderIds.size() <= 30 && (data.workOrderIds.size() == 0 || data.workOrderIds[0] is string))) &&
+        (!('clientUids' in data) || (data.clientUids is list && data.clientUids.size() <= 20 && (data.clientUids.size() == 0 || data.clientUids[0] is string))) &&
+        (!('liveGps' in data) || (data.liveGps is map && data.liveGps.keys().hasAll(['lat', 'lng']) && data.liveGps.lat is number && data.liveGps.lng is number)) &&
+        (!('lastGpsAtIso' in data) || (data.lastGpsAtIso is string && data.lastGpsAtIso.size() <= 40)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll(['code', 'name', 'vehicleType', 'plate', 'currentKm', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'name', 'vehicleType', 'plate', 'brandModel', 'modelYear', 'assignedDriverName', 'assignedDriverPhone', 'currentKm', 'lastMaintenanceDate', 'nextMaintenanceDate', 'nextMaintenanceKm', 'inspectionDate', 'insuranceExpiryDate', 'status', 'faultNotes', 'notes', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 32 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.vehicleType in ['binek', 'panelvan', 'kamyonet_3_5t', 'kamyon_10_teker', 'tir_13_60'] &&
+        data.plate is string && data.plate.size() >= 2 && data.plate.size() <= 24 &&
+        (!('brandModel' in data) || (data.brandModel is string && data.brandModel.size() <= 100)) &&
+        (!('modelYear' in data) || (data.modelYear is number && data.modelYear >= 1980 && data.modelYear <= 2100)) &&
+        (!('assignedDriverName' in data) || (data.assignedDriverName is string && data.assignedDriverName.size() <= 100)) &&
+        (!('assignedDriverPhone' in data) || (data.assignedDriverPhone is string && data.assignedDriverPhone.size() <= 40)) &&
+        data.currentKm is number && data.currentKm >= 0 && data.currentKm <= 5000000 &&
+        (!('lastMaintenanceDate' in data) || (data.lastMaintenanceDate is string && data.lastMaintenanceDate.size() <= 32)) &&
+        (!('nextMaintenanceDate' in data) || (data.nextMaintenanceDate is string && data.nextMaintenanceDate.size() <= 32)) &&
+        (!('nextMaintenanceKm' in data) || (data.nextMaintenanceKm is number && data.nextMaintenanceKm >= 0 && data.nextMaintenanceKm <= 5000000)) &&
+        (!('inspectionDate' in data) || (data.inspectionDate is string && data.inspectionDate.size() <= 32)) &&
+        (!('insuranceExpiryDate' in data) || (data.insuranceExpiryDate is string && data.insuranceExpiryDate.size() <= 32)) &&
+        data.status in ['musait', 'seferde', 'bakimda', 'arizali'] &&
+        (!('faultNotes' in data) || (data.faultNotes is string && data.faultNotes.size() <= 1000)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDispatchLot(data) {
+      return data.keys().hasAll(['code', 'workOrderId', 'workOrderCode', 'projectId', 'projectTitle', 'brandName', 'standType', 'quantity', 'packageCount', 'estimatedVolumeM3', 'estimatedWeightKg', 'routeZone', 'destinationLabel', 'destinationAddress', 'avmWindowStart', 'avmWindowEnd', 'requiresNightDelivery', 'installMinutes', 'status', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'workOrderId', 'workOrderCode', 'projectId', 'projectTitle', 'brandId', 'brandName', 'standType', 'quantity', 'packageCount', 'estimatedVolumeM3', 'estimatedWeightKg', 'routeZone', 'destinationLabel', 'destinationAddress', 'avmWindowStart', 'avmWindowEnd', 'requiresNightDelivery', 'installMinutes', 'status', 'routeId', 'routeCode', 'vehicleId', 'vehiclePlate', 'notes', 'clientUids', 'workspaceId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 40 &&
+        isValidId(data.workOrderId) &&
+        data.workOrderCode is string && data.workOrderCode.size() >= 2 && data.workOrderCode.size() <= 40 &&
+        isValidId(data.projectId) &&
+        data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 160 &&
+        (!('brandId' in data) || (data.brandId is string && data.brandId.size() <= 128)) &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
+        data.standType is string && data.standType.size() >= 1 && data.standType.size() <= 80 &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 100000 &&
+        data.packageCount is number && data.packageCount >= 1 && data.packageCount <= 100000 &&
+        data.estimatedVolumeM3 is number && data.estimatedVolumeM3 >= 0 &&
+        data.estimatedWeightKg is number && data.estimatedWeightKg >= 0 &&
+        data.routeZone is string && data.routeZone.size() >= 2 && data.routeZone.size() <= 100 &&
+        data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 160 &&
+        data.destinationAddress is string && data.destinationAddress.size() >= 2 && data.destinationAddress.size() <= 240 &&
+        data.avmWindowStart is string && data.avmWindowStart.size() >= 1 && data.avmWindowStart.size() <= 16 &&
+        data.avmWindowEnd is string && data.avmWindowEnd.size() >= 1 && data.avmWindowEnd.size() <= 16 &&
+        data.requiresNightDelivery is bool &&
+        data.installMinutes is number && data.installMinutes >= 0 && data.installMinutes <= 5000 &&
+        data.status in ['planlandi', 'araca_yuklendi', 'yolda', 'teslim_edildi'] &&
+        (!('routeId' in data) || (data.routeId is string && data.routeId.size() <= 128)) &&
+        (!('routeCode' in data) || (data.routeCode is string && data.routeCode.size() <= 40)) &&
+        (!('vehicleId' in data) || (data.vehicleId is string && data.vehicleId.size() <= 128)) &&
+        (!('vehiclePlate' in data) || (data.vehiclePlate is string && data.vehiclePlate.size() <= 40)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('clientUids' in data) || (data.clientUids is list && data.clientUids.size() <= 20 && (data.clientUids.size() == 0 || data.clientUids[0] is string))) &&
+        isValidWorkspace(data.workspaceId) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isAdmin() && isValidAdminDoc(incoming()) && incoming().uid == userId && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isActiveInternalStaff());
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+      allow create: if isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            isVerifiedGoogleUser() &&
+            incoming().userType == 'internal' &&
+            incoming().role == 'personel' &&
+            incoming().active == true
+          )
+        );
+      allow update: if isValidId(userId) &&
+        isAuthenticatedAccount() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && docId == 'info' &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == userId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && docId == 'info' &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    match /brands/{brandId} {
+      allow get: if isValidId(brandId) && (
+        isActiveInternalStaff() ||
+        (isExternalClient() && userDoc().brandId == brandId)
+      );
+      allow list: if isAuthenticatedAccount() && existing().workspaceId == 'cross-yapi-main' && (
+        !isExternalPortalEmail() ||
+        (existing().clientUids is list && request.auth.uid in existing().clientUids)
+      );
+      allow create: if isValidId(brandId) &&
+        isAuthenticatedAccount() &&
+        isValidBrand(incoming()) &&
+        canEditModule('crm') &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(brandId) &&
+        isAuthenticatedAccount() &&
+        isValidBrand(incoming()) &&
+        canEditModule('crm') &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'segment', 'storeCount', 'city', 'satisfactionScore', 'notes', 'updatedAt'])
+        );
+      allow delete: if isValidId(brandId) && isAdmin();
+
+      match /contacts/{contactId} {
+        allow get: if isValidId(brandId) && isValidId(contactId) && canViewModule('crm');
+        allow list: if isValidId(brandId) && isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+        allow create: if isValidId(brandId) && isValidId(contactId) &&
+          isAuthenticatedAccount() &&
+          isValidBrandContact(incoming()) &&
+          incoming().brandId == brandId &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canEditModule('crm') &&
+          exists(/databases/$(database)/documents/brands/$(brandId));
+        allow update: if isValidId(brandId) && isValidId(contactId) &&
+          isAuthenticatedAccount() &&
+          isValidBrandContact(incoming()) &&
+          incoming().brandId == existing().brandId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canEditModule('crm') &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'title', 'email', 'phone', 'updatedAt']);
+        allow delete: if isValidId(brandId) && isValidId(contactId) && isAdmin();
+      }
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && (
+        isActiveInternalStaff() ||
+        (isExternalClient() && existing().brandId == userDoc().brandId && clientHasPerm('orders', ['view', 'edit']))
+      );
+      allow list: if isAuthenticatedAccount() && existing().workspaceId == 'cross-yapi-main' && (
+        !isExternalPortalEmail() ||
+        (existing().clientUids is list && request.auth.uid in existing().clientUids)
+      );
+      allow create: if isValidId(projectId) &&
+        isAuthenticatedAccount() &&
+        isValidProject(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/brands/$(incoming().brandId)) && (
+          canEditModule('crm') || (
+            isExternalClient() &&
+            clientHasPerm('orders', ['edit']) &&
+            incoming().brandId == userDoc().brandId &&
+            incoming().stage == 'teklif'
+          )
+        );
+      allow update: if isValidId(projectId) &&
+        isAuthenticatedAccount() &&
+        isValidProject(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (canEditModule('crm') && existing().stage != 'tamamlandi' && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'sampleStatus', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sampleStatus', 'designNotes', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'standType', 'storeChain', 'quantity', 'priority', 'deadline', 'estimatedCost', 'quoteAmount', 'bodyMaterial', 'acrylicSpec', 'ralCode', 'ledSpec', 'printSpec', 'designNotes', 'bomItems', 'lineItems', 'quoteVatMode', 'updatedAt'])
+          )) ||
+          (canEditModule('production') && existing().stage != 'tamamlandi' && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['plannedStations', 'planningNotes', 'plannedBy', 'plannedAtIso', 'updatedAt']) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'plannedStations', 'planningNotes', 'plannedBy', 'plannedAtIso', 'planApprovedBy', 'planApprovedAtIso', 'updatedAt']) && incoming().stage in ['planlama', 'uretim', 'montaj', 'tamamlandi']) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'updatedAt']) && incoming().stage in ['planlama', 'uretim', 'montaj', 'tamamlandi'])
+          )) ||
+          ((canOperateStation('sevkiyat') || canOperateStation('kalite') || canEditModule('quality')) &&
+            existing().stage != 'tamamlandi' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'updatedAt']) &&
+            incoming().stage in ['uretim', 'montaj', 'tamamlandi']) ||
+          (isExternalClient() &&
+            clientHasPerm('sampleApproval', ['edit']) &&
+            existing().brandId == userDoc().brandId &&
+            existing().stage != 'tamamlandi' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['sampleStatus', 'designNotes', 'updatedAt']))
+        );
+      allow delete: if isValidId(projectId) && isAdmin();
+
+      match /attachments/{attachmentId} {
+        allow get: if isValidId(projectId) && isValidId(attachmentId) && (
+          isActiveInternalStaff() ||
+          (isExternalClient() &&
+            existing().brandId == userDoc().brandId &&
+            existing().category in ['client_requests', 'client_designs'] &&
+            clientHasPerm('orders', ['view', 'edit']))
+        );
+        allow list: if isValidId(projectId) && isAuthenticatedAccount() && existing().workspaceId == 'cross-yapi-main' && (
+          !isExternalPortalEmail() ||
+          (existing().clientUids is list &&
+            request.auth.uid in existing().clientUids &&
+            existing().category in ['client_requests', 'client_designs'])
+        );
+        allow create: if isValidId(projectId) && isValidId(attachmentId) &&
+          isAuthenticatedAccount() &&
+          isValidProjectAttachment(incoming()) &&
+          incoming().projectId == projectId &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) && (
+            ((canEditModule('crm') || canEditModule('production')) && incoming().uploadedByType == 'internal') ||
+            (isExternalClient() &&
+              clientHasPerm('orders', ['edit']) &&
+              incoming().uploadedByType == 'external_client' &&
+              incoming().category == 'client_requests' &&
+              incoming().brandId == userDoc().brandId &&
+              incoming().brandId == get(/databases/$(database)/documents/projects/$(projectId)).data.brandId)
+          );
+        allow update: if false;
+        allow delete: if isValidId(projectId) && isValidId(attachmentId) && (
+          isAdmin() ||
+          canEditModule('crm') ||
+          (canEditModule('production') && existing().category == 'production_files') ||
+          (isExternalClient() &&
+            clientHasPerm('orders', ['edit']) &&
+            existing().createdBy == request.auth.uid &&
+            existing().category == 'client_requests')
+        );
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(projectId) && isValidId(attachmentId) && isValidId(chunkId) && (
+            isActiveInternalStaff() ||
+            (isExternalClient() &&
+              existing().category in ['client_requests', 'client_designs'] &&
+              existing().clientUids is list &&
+              request.auth.uid in existing().clientUids &&
+              clientHasPerm('orders', ['view', 'edit']))
+          );
+          allow list: if isValidId(projectId) && isValidId(attachmentId) && isAuthenticatedAccount() && existing().workspaceId == 'cross-yapi-main' && (
+            !isExternalPortalEmail() ||
+            (existing().clientUids is list &&
+              request.auth.uid in existing().clientUids &&
+              existing().category in ['client_requests', 'client_designs'])
+          );
+          allow create: if isValidId(projectId) && isValidId(attachmentId) && isValidId(chunkId) &&
+            isAuthenticatedAccount() &&
+            isValidAttachmentChunk(incoming()) &&
+            incoming().projectId == projectId &&
+            incoming().attachmentId == attachmentId &&
+            incoming().createdBy == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            exists(/databases/$(database)/documents/projects/$(projectId)) && (
+              (canEditModule('crm') || canEditModule('production')) ||
+              (isExternalClient() &&
+                clientHasPerm('orders', ['edit']) &&
+                incoming().category == 'client_requests' &&
+                get(/databases/$(database)/documents/projects/$(projectId)).data.brandId == userDoc().brandId)
+            );
+          allow update: if false;
+          allow delete: if isValidId(projectId) && isValidId(attachmentId) && isValidId(chunkId) && (
+            isAdmin() ||
+            canEditModule('crm') ||
+            (canEditModule('production') && existing().category == 'production_files') ||
+            (isExternalClient() &&
+              clientHasPerm('orders', ['edit']) &&
+              existing().createdBy == request.auth.uid &&
+              existing().category == 'client_requests')
+          );
+        }
+      }
+    }
+
+    match /workOrders/{workOrderId} {
+      allow get: if isValidId(workOrderId) && (
+        isActiveInternalStaff() ||
+        (isExternalClient() && 'brandId' in existing() && existing().brandId == userDoc().brandId && clientHasPerm('liveProduction', ['view']))
+      );
+      allow list: if isAuthenticatedAccount() && existing().workspaceId == 'cross-yapi-main' && (
+        !isExternalPortalEmail() ||
+        (existing().clientUids is list && request.auth.uid in existing().clientUids)
+      );
+      allow create: if isValidId(workOrderId) &&
+        isAuthenticatedAccount() &&
+        isValidWorkOrder(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (canEditModule('crm') || canEditModule('production')) &&
+        exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+      allow update: if isValidId(workOrderId) &&
+        isAuthenticatedAccount() &&
+        isValidWorkOrder(incoming()) &&
+        incoming().projectId == existing().projectId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          ((canOperateOrder(existing()) || canOperateStation('sevkiyat') || canEditModule('production')) &&
+            (incoming().diff(existing()).affectedKeys().hasOnly(['packingList', 'updatedAt']) ||
+             incoming().diff(existing()).affectedKeys().hasOnly(['shippingData', 'updatedAt']) ||
+             incoming().diff(existing()).affectedKeys().hasOnly(['packingList', 'shippingData', 'updatedAt']))) ||
+          (existing().currentStation != 'tamamlandi' && (
+            ((canOperateOrder(existing()) || canOperateStation('sevkiyat') || canEditModule('quality')) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['currentStation', 'stationStatus', 'completedStations', 'stationProgress', 'wastageNotes', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['currentStation', 'stationStatus', 'completedStations', 'stationProgress', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['currentStation', 'stationStatus', 'completedStations', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['stationStatus', 'stationProgress', 'wastageNotes', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['stationStatus', 'wastageNotes', 'updatedAt'])
+            )) ||
+            (canEditModule('production') && incoming().diff(existing()).affectedKeys().hasOnly(['assignedTeam', 'priority', 'deadline', 'specsSummary', 'stationProgress', 'currentStation', 'stationStatus', 'completedStations', 'updatedAt']))
+          ))
+        );
+      allow delete: if isValidId(workOrderId) && isAdmin();
+    }
+
+    match /materials/{materialId} {
+      allow get: if isValidId(materialId) && isActiveInternalStaff();
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+      allow create: if isValidId(materialId) &&
+        isAuthenticatedAccount() &&
+        isValidMaterial(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        canEditModule('inventory');
+      allow update: if isValidId(materialId) &&
+        isAuthenticatedAccount() &&
+        isValidMaterial(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          ((canEditModule('inventory') || canEditModule('crm')) && incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'reservedQty', 'updatedAt'])) ||
+          (canEditModule('inventory') && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'unit', 'criticalLevel', 'unitCost', 'supplier', 'ralOrSpec', 'updatedAt']))
+        );
+      allow delete: if isValidId(materialId) && isAdmin();
+    }
+
+    match /stockMovements/{movementId} {
+      allow get: if isValidId(movementId) && isActiveInternalStaff();
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+      allow create: if isValidId(movementId) &&
+        isAuthenticatedAccount() &&
+        isValidStockMovement(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (canEditModule('inventory') || canEditModule('crm')) &&
+        exists(/databases/$(database)/documents/materials/$(incoming().materialId));
+      allow update: if false;
+      allow delete: if isValidId(movementId) && isAdmin();
+    }
+
+    match /qcReports/{qcId} {
+      allow get: if isValidId(qcId) && isActiveInternalStaff();
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+      allow create: if isValidId(qcId) &&
+        isAuthenticatedAccount() &&
+        isValidQualityReport(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (canEditModule('quality') || canOperateStation('kalite')) &&
+        exists(/databases/$(database)/documents/workOrders/$(incoming().workOrderId));
+      allow update: if isValidId(qcId) &&
+        isAuthenticatedAccount() &&
+        isValidQualityReport(incoming()) &&
+        incoming().workOrderId == existing().workOrderId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (canEditModule('quality') && existing().result != 'gecti' && incoming().diff(existing()).affectedKeys().hasOnly(['result', 'ledTest', 'acrylicJoints', 'surfaceFinish', 'testerFit', 'uvPrint', 'packaging', 'defectNotes', 'updatedAt']))
+        );
+      allow delete: if isValidId(qcId) && isAdmin();
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && canViewModule('finance');
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+      allow create: if isValidId(invoiceId) &&
+        isAuthenticatedAccount() &&
+        isValidInvoice(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        canEditModule('finance') &&
+        exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+      allow update: if isValidId(invoiceId) &&
+        isAuthenticatedAccount() &&
+        isValidInvoice(incoming()) &&
+        incoming().projectId == existing().projectId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (canEditModule('finance') && existing().status != 'odendi' && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'status', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(invoiceId) && isAdmin();
+    }
+
+    match /serviceTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (
+        isActiveInternalStaff() ||
+        (isExternalClient() && existing().brandId == userDoc().brandId && clientHasPerm('supportTickets', ['view', 'edit']))
+      );
+      allow list: if isAuthenticatedAccount() && existing().workspaceId == 'cross-yapi-main' && (
+        !isExternalPortalEmail() ||
+        (existing().clientUids is list && request.auth.uid in existing().clientUids)
+      );
+      allow create: if isValidId(ticketId) &&
+        isAuthenticatedAccount() &&
+        isValidServiceTicket(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/brands/$(incoming().brandId)) && (
+          canEditModule('crm') || (
+            isExternalClient() &&
+            clientHasPerm('supportTickets', ['edit']) &&
+            incoming().brandId == userDoc().brandId &&
+            incoming().status == 'acik'
+          )
+        );
+      allow update: if isValidId(ticketId) &&
+        isAuthenticatedAccount() &&
+        isValidServiceTicket(incoming()) &&
+        canEditModule('crm') &&
+        incoming().brandId == existing().brandId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (existing().status != 'cozuldu' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedTech', 'priority', 'description', 'updatedAt']))
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && isActiveInternalStaff();
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+      allow create: if isValidId(employeeId) &&
+        isAuthenticatedAccount() &&
+        isValidEmployee(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        canEditModule('hr');
+      allow update: if isValidId(employeeId) &&
+        isAuthenticatedAccount() &&
+        isValidEmployee(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (canEditModule('hr') && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'roleTitle', 'department', 'stationCode', 'shift', 'status', 'isgCertName', 'isgExpiryDate', 'healthCheckDate', 'isgStatus', 'updatedAt']))
+        );
+      allow delete: if isValidId(employeeId) && isAdmin();
+    }
+
+    match /payrollRecords/{payrollId} {
+      allow get: if isValidId(payrollId) && isHrOrFinance();
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && (isBootstrappedAdmin() || existing().createdBy == request.auth.uid);
+      allow create: if isValidId(payrollId) &&
+        isAuthenticatedAccount() &&
+        isValidPayrollRecord(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isHrOrFinance() &&
+        exists(/databases/$(database)/documents/employees/$(incoming().employeeId));
+      allow update: if isValidId(payrollId) &&
+        isAuthenticatedAccount() &&
+        isValidPayrollRecord(incoming()) &&
+        isHrOrFinance() &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (existing().paymentStatus != 'odendi' && incoming().diff(existing()).affectedKeys().hasOnly(['overtimeHours', 'overtimePay', 'bonus', 'deductions', 'netPay', 'paymentStatus', 'updatedAt']))
+        );
+      allow delete: if isValidId(payrollId) && isAdmin();
+    }
+
+    match /companySettings/{docId} {
+      allow get: if isValidId(docId) && (
+        isActiveInternalStaff() ||
+        (docId == 'main' && isAuthenticatedAccount())
+      );
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+      allow create: if isValidId(docId) &&
+        isAuthenticatedAccount() &&
+        isValidCompanySettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (canEditModule('crm') && docId == 'main'));
+      allow update: if isValidId(docId) &&
+        isAuthenticatedAccount() &&
+        isValidCompanySettings(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (canEditModule('crm') && incoming().diff(existing()).affectedKeys().hasOnly(['standTypes', 'updatedBy', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /shipmentRoutes/{routeId} {
+      allow get: if isValidId(routeId) && (
+        isActiveInternalStaff() ||
+        (isExternalClient() && existing().clientUids is list && request.auth.uid in existing().clientUids && clientHasPerm('liveProduction', ['view']))
+      );
+      allow list: if isAuthenticatedAccount() && existing().workspaceId == 'cross-yapi-main' && (
+        !isExternalPortalEmail() ||
+        (existing().clientUids is list && request.auth.uid in existing().clientUids)
+      );
+      allow create: if isValidId(routeId) &&
+        isAuthenticatedAccount() &&
+        isValidShipmentRoute(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || canEditModule('production') || canOperateStation('sevkiyat'));
+      allow update: if isValidId(routeId) &&
+        isAuthenticatedAccount() &&
+        isValidShipmentRoute(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          ((canEditModule('production') || canOperateStation('sevkiyat')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'originAddress', 'originLat', 'originLng', 'loadingMode', 'dispatchLotIds', 'vehicleType', 'vehicleId', 'vehiclePlate', 'driverName', 'driverPhone', 'optimizationGoal', 'departureTimeIso', 'fuelPricePerLiter', 'avoidTolls', 'avoidHighways', 'status', 'stops', 'totalDistanceKm', 'totalDriveMinutes', 'estimatedFuelLiters', 'estimatedFuelCostTry', 'estimatedCo2Kg', 'estimatedTollsTry', 'totalLoadVolumeM3', 'totalLoadWeightKg', 'workOrderIds', 'clientUids', 'liveGps', 'lastGpsAtIso', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(routeId) && (isAdmin() || canEditModule('production'));
+    }
+
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && isActiveInternalStaff();
+      allow list: if isAuthenticatedAccount() && !isExternalPortalEmail() && existing().workspaceId == 'cross-yapi-main';
+      allow create: if isValidId(vehicleId) &&
+        isAuthenticatedAccount() &&
+        isValidVehicle(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || canEditModule('production') || canOperateStation('sevkiyat'));
+      allow update: if isValidId(vehicleId) &&
+        isAuthenticatedAccount() &&
+        isValidVehicle(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          ((canEditModule('production') || canOperateStation('sevkiyat')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'vehicleType', 'plate', 'brandModel', 'modelYear', 'assignedDriverName', 'assignedDriverPhone', 'currentKm', 'lastMaintenanceDate', 'nextMaintenanceDate', 'nextMaintenanceKm', 'inspectionDate', 'insuranceExpiryDate', 'status', 'faultNotes', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(vehicleId) && isAdmin();
+    }
+
+    match /dispatchLots/{lotId} {
+      allow get: if isValidId(lotId) && (
+        isActiveInternalStaff() ||
+        (isExternalClient() && existing().clientUids is list && request.auth.uid in existing().clientUids && clientHasPerm('liveProduction', ['view']))
+      );
+      allow list: if isAuthenticatedAccount() && existing().workspaceId == 'cross-yapi-main' && (
+        !isExternalPortalEmail() ||
+        (existing().clientUids is list && request.auth.uid in existing().clientUids)
+      );
+      allow create: if isValidId(lotId) &&
+        isAuthenticatedAccount() &&
+        isValidDispatchLot(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || canEditModule('production') || canOperateStation('sevkiyat')) &&
+        exists(/databases/$(database)/documents/workOrders/$(incoming().workOrderId));
+      allow update: if isValidId(lotId) &&
+        isAuthenticatedAccount() &&
+        isValidDispatchLot(incoming()) &&
+        incoming().workOrderId == existing().workOrderId &&
+        incoming().projectId == existing().projectId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          ((canEditModule('production') || canOperateStation('sevkiyat')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'packageCount', 'estimatedVolumeM3', 'estimatedWeightKg', 'routeZone', 'destinationLabel', 'destinationAddress', 'avmWindowStart', 'avmWindowEnd', 'requiresNightDelivery', 'installMinutes', 'status', 'routeId', 'routeCode', 'vehicleId', 'vehiclePlate', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(lotId) && (
+        isAdmin() ||
+        ((canEditModule('production') || canOperateStation('sevkiyat')) && existing().status == 'planlandi')
+      );
+    }
+
+    match /test/{docId} {
+      allow get: if isAuthenticatedAccount() && docId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Cross Yapı Tasarım — Üretim & CRM Sistemi",
+  "description": "Kozmetik teşhir stantları üretimi için uçtan uca ERP, istasyon bazlı üretim takibi, stok/reçete, kalite kontrol, finans ve İK platformu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
